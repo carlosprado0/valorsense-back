@@ -1,0 +1,34 @@
+# ValorSense backend
+
+API Laravel 12 para o Valorant AI Coach. A aplicação coleta dados da HenrikDev em fila, persiste snapshots e gera relatórios de IA.
+
+## Ambiente
+
+Copie `.env.example` para `.env`, configure as chaves e gere `APP_KEY`. Com Docker e acesso ao Packagist:
+
+```sh
+docker compose build
+docker compose run --rm --no-deps app composer install
+docker compose run --rm --no-deps app php artisan key:generate
+docker compose up -d postgres redis
+docker compose run --rm app php artisan migrate
+docker compose up -d
+```
+
+Por padrão, os containers PHP usam UID/GID 1000; se necessário, defina `APP_UID` e `APP_GID` no `.env` com os valores de `id -u` e `id -g`.
+
+A API ficará disponível em `http://localhost:8080` e o healthcheck em `/up`. Não envie chaves ao frontend. Consulte [a especificação](documentation-back/valorant-ai-coach/README.md) para o roadmap e as decisões do projeto.
+
+## API
+
+- `POST /api/analyses`: corpo JSON com `riot_id` (ex.: `Player#BR1`), `platform` (`pc` ou `console`) e `consent: true`. Retorna 202 com o ID ou 200 ao reutilizar análise em andamento.
+- `GET /api/analyses/{id}`: consulta o estado e, quando disponível, o relatório.
+- `GET /api/players/lookup?riotId=Player%23BR1`, `GET /api/players/{id}` e `GET /api/players/{id}/analyses`: consultam dados persistidos.
+
+Configure `HENRIK_API_KEY`, `OPENAI_API_KEY` e `OPENAI_MODEL` em `.env`. O worker usa a fila `analysis`; o scheduler remove diariamente respostas expiradas e registros de requisições com mais de 90 dias (`HENRIK_LOG_RETENTION_DAYS`). A coleta usa uma amostra de até cinco partidas competitivas, e a análise deve indicar dados ausentes e tamanho da amostra. `HENRIK_REQUESTS_PER_MINUTE` limita chamadas locais; o custo da HenrikDev também inclui requisições à Riot. Consulte a quota da chave, inclusive janelas e headers do provedor, antes do uso.
+
+## Testes
+
+Os testes usam PostgreSQL, Redis e fakes HTTP. Crie antes um banco separado chamado `valorsense_test`, pois a suíte executa migrations e limpa seus dados. O Redis de teste usa o banco 9, que também é limpo. Execute `docker compose run --rm app vendor/bin/phpunit`.
+
+O limite anunciado pela HenrikDev pode incluir chamadas adicionais à Riot, cujo custo não é conhecido antes da resposta. O cliente serializa chamadas, usa um teto local conservador e respeita os headers recebidos e respostas 429; ajuste a configuração à quota da chave e monitore o uso.
