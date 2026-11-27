@@ -9,9 +9,9 @@ return [
         'requests_per_minute' => (int) env('HENRIK_REQUESTS_PER_MINUTE', 10),
         'connect_timeout' => (int) env('HENRIK_CONNECT_TIMEOUT', 5),
     ],
-    'openai' => [
-        'key' => env('OPENAI_API_KEY'),
-        'model' => env('OPENAI_MODEL'),
-        'prompt_version' => env('OPENAI_COACH_PROMPT_VERSION', 'v1'),
+    'gemini' => [
+        'key' => env('GEMINI_API_KEY'),
+        'model' => env('GEMINI_MODEL'),
+        'prompt_version' => env('GEMINI_COACH_PROMPT_VERSION', 'v1'),
     ],
 ];

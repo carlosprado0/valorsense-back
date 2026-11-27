@@ -30,11 +30,13 @@ Para 429, respeitar `Retry-After` e cabeçalhos de limite quando presentes; sem 
 
 `GeneratePlayerAnalysisJob` pode usar fila `analysis`, com unicidade por jogador, região, plataforma e filtros. Concorrência e locks devem evitar coleta duplicada; tentativas e duração precisam acomodar reagendamentos. Reutilizar análise em andamento ou relatório recente com mesmo input; criar nova análise quando a amostra mudar. Persistir cada etapa de modo idempotente para que retries não dupliquem partidas ou histórico.
 
-## Integração OpenAI
+## Integração Gemini
+
+O cliente usa a API Gemini com chave do backend, endpoint de compatibilidade Chat Completions e saída JSON. Consulte a disponibilidade e os limites do modelo no Google AI Studio. No nível gratuito, o Google pode usar conteúdo enviado para melhorar seus produtos; envie apenas dados necessários e com consentimento.
 
 ### Não chamar no HTTP
 
-A chamada para OpenAI deve ocorrer apenas dentro de job.
+A chamada para Gemini deve ocorrer apenas dentro de job.
 
 Motivos:
 
@@ -45,7 +47,7 @@ Motivos:
 
 ### Serviço principal
 
-`OpenAICoachClient` deve receber `CoachInputData` e retornar `CoachReportData`.
+`GeminiCoachClient` deve receber `CoachInputData` e retornar `CoachReportData`.
 
 `CoachPromptBuilder` deve montar:
 

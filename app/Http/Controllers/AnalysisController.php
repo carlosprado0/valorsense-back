@@ -38,7 +38,8 @@ class AnalysisController
                 $recent = Analysis::where('player_id', $player->id)->where('platform', $input['platform'])
                     ->where('status', 'completed')->where('completed_at', '>', now()->subHour())
                     ->whereIn('player_snapshot_id', function ($query) {
-                        $query->select('id')->from('player_snapshots')->where('expires_at', '>', now());
+                        $query->select('id')->from('player_snapshots')->where('expires_at', '>', now())
+                            ->whereRaw("normalized_payload->'sample'->>'schemaVersion' = ?", ['2']);
                     })->latest('completed_at')->first();
                 if ($recent) return [$recent, false];
                 $analysis = Analysis::create([
@@ -57,6 +58,8 @@ class AnalysisController
     public function show(Analysis $analysis): JsonResponse
     {
         $report = DB::table('ai_reports')->where('analysis_id', $analysis->id)->first();
-        return response()->json(['analysis' => $analysis, 'report' => $report ? json_decode($report->output_payload, true) : null]);
+        $snapshot = $analysis->player_snapshot_id ? DB::table('player_snapshots')->find($analysis->player_snapshot_id) : null;
+        return response()->json(['analysis' => $analysis, 'report' => $report ? json_decode($report->output_payload, true) : null,
+            'snapshot' => $snapshot ? json_decode($snapshot->normalized_payload, true) : null]);
     }
 }

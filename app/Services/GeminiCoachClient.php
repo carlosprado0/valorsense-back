@@ -4,29 +4,30 @@ namespace App\Services;
 
 use App\Exceptions\ProviderPermanentFailure;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
-class OpenAICoachClient
+class GeminiCoachClient
 {
     public function generate(array $input): array
     {
-        $key = config('services.openai.key');
-        $model = config('services.openai.model');
+        $key = config('services.gemini.key');
+        $model = config('services.gemini.model');
         if (! $key || ! $model) {
-            throw new ProviderPermanentFailure('A chave ou o modelo da OpenAI não estão configurados.');
+            throw new ProviderPermanentFailure('A chave ou o modelo do Gemini não estão configurados.');
         }
-        $response = Http::withToken($key)->timeout(90)->acceptJson()->post('https://api.openai.com/v1/chat/completions', [
+        $response = Http::withToken($key)->timeout(90)->acceptJson()->post('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', [
             'model' => $model,
             'response_format' => ['type' => 'json_object'],
             'messages' => [
-                ['role' => 'system', 'content' => 'Você é um coach de Valorant. Responda em português como JSON com summary, strengths, weaknesses, recommendations e trainingPlan. Use somente as evidências fornecidas; reconheça amostra limitada e dados ausentes. Não invente comparações globais.'],
+                ['role' => 'system', 'content' => 'Você é um coach de Valorant. Responda em português como JSON com summary, strengths, weaknesses, recommendations e trainingPlan. Use somente as evidências fornecidas. Diferencie métricas da temporada das últimas partidas, indique a cobertura e dados ausentes, sem afirmar que o histórico é completo. Não invente valores, tendências ou comparações globais.'],
                 ['role' => 'user', 'content' => json_encode($input, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)],
             ],
         ]);
-        if ($response->status() === 429 && (in_array($response->json('error.code'), ['insufficient_quota', 'credit_balance_exhausted'], true) || $response->json('error.type') === 'insufficient_quota')) {
-            throw new ProviderPermanentFailure('Saldo ou quota da OpenAI esgotado. Verifique o faturamento.');
+        if (! $response->successful()) {
+            Log::warning('Falha na resposta do Gemini', ['http_status' => $response->status()]);
         }
-        if ($response->clientError() && $response->status() !== 429) throw new ProviderPermanentFailure('A OpenAI rejeitou a solicitação.');
+        if ($response->clientError() && $response->status() !== 429) throw new ProviderPermanentFailure('O Gemini rejeitou a solicitação.');
         if (! $response->successful()) throw new RuntimeException('Não foi possível gerar o relatório de IA.');
         $content = $response->json('choices.0.message.content');
         $report = is_string($content) ? json_decode($content, true) : null;

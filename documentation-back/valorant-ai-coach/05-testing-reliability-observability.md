@@ -8,7 +8,7 @@ O projeto deve priorizar testes nos pontos de maior risco:
 - Orquestração assíncrona.
 - Regras de cache e reprocessamento.
 - Contrato de resposta da API.
-- Tratamento de falhas do HenrikDev e OpenAI.
+- Tratamento de falhas do HenrikDev e Gemini.
 
 ## Tipos de teste
 
@@ -44,12 +44,12 @@ Cobrir:
 
 ### Integration com fakes
 
-Não chamar HenrikDev ou OpenAI em testes automatizados.
+Não chamar HenrikDev ou Gemini em testes automatizados.
 
 Usar:
 
 - `Http::fake()` para HenrikDev.
-- Fake de client OpenAI ou `Http::fake()` se a chamada for HTTP direta.
+- Fake de client Gemini ou `Http::fake()` se a chamada for HTTP direta.
 - `Queue::fake()` nos testes de API.
 - `Bus::fake()` quando Actions dispararem jobs.
 
@@ -94,7 +94,7 @@ Mitigações:
 - Logs estruturados por endpoint e player.
 - Fallback para snapshot recente quando coleta falhar e houver dado ainda aceitável.
 
-### OpenAI
+### Gemini
 
 Riscos:
 
@@ -124,7 +124,7 @@ Eventos importantes:
 - Cache hit/miss.
 - Rate limit externo.
 - Snapshot persistido.
-- Chamada OpenAI iniciada/finalizada.
+- Chamada Gemini iniciada/finalizada.
 - Análise concluída.
 - Análise falhou.
 
@@ -159,7 +159,7 @@ Em fase posterior:
 
 - Laravel Horizon para filas Redis.
 - Alertas para aumento de falhas HenrikDev.
-- Métricas de custo e tokens OpenAI.
+- Métricas de custo e tokens Gemini.
 - Dashboard simples de análises por status.
 
 ## Tratamento de erros na API
@@ -174,7 +174,7 @@ Erros esperados:
 503 HenrikDev indisponível, quando falha ocorrer antes de enfileirar ou em endpoint síncrono futuro
 ```
 
-Para o fluxo principal, falhas em HenrikDev/OpenAI acontecerão no job. A API de consulta deve retornar:
+Para o fluxo principal, falhas em HenrikDev/Gemini acontecerão no job. A API de consulta deve retornar:
 
 ```json
 {

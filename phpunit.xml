@@ -10,7 +10,7 @@
         <env name="REDIS_DB" value="9" force="true"/>
         <env name="REDIS_CACHE_DB" value="9" force="true"/>
         <env name="HENRIK_API_KEY" value="test-key" force="true"/>
-        <env name="OPENAI_API_KEY" value="test-openai" force="true"/>
-        <env name="OPENAI_MODEL" value="test-model" force="true"/>
+        <env name="GEMINI_API_KEY" value="test-gemini" force="true"/>
+        <env name="GEMINI_MODEL" value="test-model" force="true"/>
     </php>
 </phpunit>

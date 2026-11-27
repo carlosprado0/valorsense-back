@@ -8,7 +8,7 @@ Tarefas:
 
 - Atualizar nome do projeto em configs e documentação.
 - Alinhar `composer.json` para PHP 8.4 quando o ambiente Docker estiver pronto.
-- Definir `.env.example` com PostgreSQL, Redis, HenrikDev e OpenAI.
+- Definir `.env.example` com PostgreSQL, Redis, HenrikDev e Gemini.
 - Decidir se o frontend Inertia atual permanece no mesmo repo ou se a API será separada.
 
 Critério de conclusão:
@@ -112,13 +112,13 @@ Critério de conclusão:
 - Payload normalizado segue a SPEC.
 - Cache evita chamadas duplicadas.
 
-## Fase 6 - Integração OpenAI
+## Fase 6 - Integração Gemini
 
 Objetivo: gerar relatório de coach por IA.
 
 Tarefas:
 
-- Criar `OpenAICoachClient`.
+- Criar `GeminiCoachClient`.
 - Criar `CoachPromptBuilder`.
 - Definir prompt v1.
 - Criar `CoachReportParser`.
@@ -159,5 +159,5 @@ Possibilidades:
 - Suporte a autenticação e biblioteca de análises do usuário.
 - Reprocessamento com novos prompts.
 - Laravel Horizon.
-- Painel admin para saúde do HenrikDev e custos OpenAI.
+- Painel admin para saúde do HenrikDev e custos Gemini.
 

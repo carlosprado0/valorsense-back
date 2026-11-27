@@ -14,7 +14,8 @@ Controllers validam entrada e retornam Resources; não conhecem payloads externo
 
 - **Players**: validar Riot ID, resolver Account v1, persistir `puuid`, região, plataforma e metadados; conciliar nomes alterados pelo PUUID.
 - **HenrikDev**: cliente para Account v1, MMR v3, MMR history v2, Matches v4 e Match details v4; encapsular autenticação, timeouts, limites, cache, erros e logs sem segredos.
-- **Snapshots e partidas**: persistir MMR temporal, histórico de MMR e partidas idempotentemente; montar snapshot normalizado e registrar dados faltantes e período da amostra.
+- **Snapshots e partidas**: persistir MMR temporal, histórico de MMR e partidas idempotentemente; montar snapshot normalizado e registrar dados faltantes e período da amostra.npm run dev
+
 - **Analysis**: criar ou reaproveitar solicitação, acompanhar estado, relacionar snapshot e relatório.
 - **AI Coach**: construir entrada apenas com métricas disponíveis, chamar IA no job, validar e persistir relatório.
 
@@ -39,7 +40,7 @@ app/
   Jobs/GeneratePlayerAnalysisJob.php
   Models/{Player,MmrSnapshot,MmrHistoryEntry,Match,PlayerSnapshot,Analysis,AIReport,HenrikDevRequest}.php
   Services/HenrikDev/{HenrikDevClient,HenrikDevCache,HenrikDevResponseNormalizer}.php
-  Services/AI/{OpenAICoachClient,CoachPromptBuilder,CoachReportParser}.php
+  Services/AI/{GeminiCoachClient,CoachPromptBuilder,CoachReportParser}.php
   ValueObjects/RiotId.php
 ```
 

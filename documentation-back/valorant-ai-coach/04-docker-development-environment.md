@@ -152,14 +152,14 @@ HENRIK_API_KEY=
 HENRIK_TIMEOUT=10
 HENRIK_CONNECT_TIMEOUT=3
 
-OPENAI_API_KEY=
-OPENAI_MODEL=
-OPENAI_COACH_PROMPT_VERSION=v1
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.8-flash
+GEMINI_COACH_PROMPT_VERSION=v1
 ```
 
 Observação:
 
-- `OPENAI_MODEL` deve ser definido na implementação com base na decisão de custo/qualidade vigente.
+- `GEMINI_MODEL` deve ser um modelo disponível na conta e na faixa de uso desejada.
 - Chaves reais nunca devem ser commitadas.
 
 ## Processo de inicialização

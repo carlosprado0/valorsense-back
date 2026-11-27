@@ -7,7 +7,7 @@ use App\Exceptions\ProviderPermanentFailure;
 use App\Jobs\GeneratePlayerAnalysisJob;
 use App\Models\Analysis;
 use App\Services\HenrikDevClient;
-use App\Services\OpenAICoachClient;
+use App\Services\GeminiCoachClient;
 use App\Services\CollectPlayerSnapshot;
 use App\Models\Player;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +37,23 @@ class AnalysisFlowTest extends TestCase
         Queue::assertPushed(GeneratePlayerAnalysisJob::class, 1);
     }
 
+    public function test_status_polling_does_not_consume_the_creation_limit(): void
+    {
+        Queue::fake();
+        $payload = ['riot_id' => 'Player#BR1', 'platform' => 'pc', 'consent' => true];
+        $id = $this->postJson('/api/analyses', $payload)->assertAccepted()->json('id');
+        for ($i = 0; $i < 10; $i++) {
+            $this->getJson('/api/analyses/'.$id)->assertOk();
+        }
+        for ($i = 0; $i < 4; $i++) {
+            $this->postJson('/api/analyses', $payload)->assertOk();
+        }
+        $response = $this->postJson('/api/analyses', $payload)->assertTooManyRequests();
+        $response->assertJsonPath('message', 'Muitas solicitações. Aguarde um pouco e tente novamente.');
+        $response->assertJsonMissingPath('trace');
+        $this->assertNotNull($response->headers->get('Retry-After'));
+    }
+
     public function test_job_collects_and_persists_report(): void
     {
         Queue::fake();
@@ -44,17 +61,23 @@ class AnalysisFlowTest extends TestCase
         $puuid = 'a8dc7ec8-72d8-4987-8371-2034c7737000';
         $matchId = 'a8dc7ec8-72d8-4987-8371-2034c7737001';
         Http::fake([
+            'valorant-api.com/v1/seasons' => Http::response(['data' => [
+                ['uuid' => 'season', 'displayName' => 'V26', 'startTime' => now()->subMonth()->toIso8601String(), 'endTime' => now()->addMonth()->toIso8601String()],
+                ['uuid' => 'act', 'parentUuid' => 'season', 'displayName' => 'ACT I', 'type' => 'EAresSeasonType::Act', 'startTime' => now()->subMonth()->toIso8601String(), 'endTime' => now()->addMonth()->toIso8601String()],
+            ]]),
             '*/v1/account/*' => Http::response(['data' => ['puuid' => $puuid, 'region' => 'br', 'name' => 'Player', 'tag' => 'BR1']]),
             '*/v3/by-puuid/mmr/*' => Http::response(['data' => ['current' => ['rr' => 50]]]),
-            '*/v2/by-puuid/mmr-history/*' => Http::response(['data' => [['match_id' => $matchId, 'last_change' => 20]]]),
-            '*/v4/by-puuid/matches/*' => Http::response(['data' => [['metadata' => ['match_id' => $matchId]]]]),
-            '*/v4/match/*' => Http::response(['data' => ['metadata' => ['match_id' => $matchId], 'players' => []]]),
-            'api.openai.com/*' => Http::response(['choices' => [['message' => ['content' => json_encode([
+            '*/v2/by-puuid/mmr-history/*' => Http::response(['data' => ['account' => ['puuid' => $puuid], 'history' => [['match_id' => $matchId, 'last_change' => 20]]]]),
+            '*/v4/by-puuid/matches/*' => Http::response(['data' => [['metadata' => ['match_id' => $matchId, 'started_at' => now()->subDay()->toIso8601String()]]]]),
+            '*/v4/match/*' => Http::response(['data' => ['metadata' => ['match_id' => $matchId, 'started_at' => now()->subDay()->toIso8601String()], 'players' => []]]),
+            'generativelanguage.googleapis.com/*' => Http::response(['choices' => [['message' => ['content' => json_encode([
                 'summary' => 'Resumo', 'strengths' => [], 'weaknesses' => [], 'recommendations' => [], 'trainingPlan' => [],
             ])]]], 'usage' => ['total_tokens' => 100]]),
         ]);
         app()->call([new GeneratePlayerAnalysisJob($id), 'handle']);
         $this->assertDatabaseHas('analyses', ['id' => $id, 'status' => 'completed']);
+        $this->assertDatabaseHas('ai_reports', ['analysis_id' => $id, 'provider' => 'gemini', 'model' => 'test-model']);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'generativelanguage.googleapis.com/v1beta/openai/chat/completions') && $request->hasHeader('Authorization', 'Bearer test-gemini') && $request['model'] === 'test-model');
         $this->assertDatabaseHas('players', ['puuid' => $puuid, 'region' => 'br']);
         $this->assertDatabaseHas('matches', ['external_match_id' => $matchId]);
         $this->assertNotNull(\Illuminate\Support\Facades\DB::table('matches')->where('external_match_id', $matchId)->value('details_raw'));
@@ -97,27 +120,27 @@ class AnalysisFlowTest extends TestCase
         }
     }
 
-    public function test_exhausted_openai_balance_is_not_retried(): void
+    public function test_invalid_gemini_key_is_not_retried(): void
     {
-        Http::fake(['api.openai.com/*' => Http::response(['error' => ['code' => 'credit_balance_exhausted']], 429)]);
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['error' => ['message' => 'invalid key']], 401)]);
         $this->expectException(ProviderPermanentFailure::class);
-        $this->expectExceptionMessage('Saldo ou quota da OpenAI esgotado');
-        app(OpenAICoachClient::class)->generate([]);
+        $this->expectExceptionMessage('O Gemini rejeitou a solicitação.');
+        app(GeminiCoachClient::class)->generate([]);
     }
 
-    public function test_job_marks_exhausted_balance_as_permanent_failure(): void
+    public function test_job_marks_invalid_gemini_key_as_permanent_failure(): void
     {
         $player = Player::create(['riot_id_original' => 'p#t', 'riot_id_normalized' => 'p#t', 'game_name' => 'p', 'tag_line' => 't']);
         $analysis = Analysis::create(['player_id' => $player->id, 'requested_riot_id' => 'p#t', 'platform' => 'pc', 'status' => 'queued']);
         $collector = \Mockery::mock(CollectPlayerSnapshot::class);
         $collector->shouldReceive('collect')->once()->andReturn([]);
-        Http::fake(['api.openai.com/*' => Http::response(['error' => ['code' => 'credit_balance_exhausted']], 429)]);
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['error' => ['message' => 'invalid key']], 401)]);
         $job = (new GeneratePlayerAnalysisJob($analysis->id))->withFakeQueueInteractions();
-        $job->handle($collector, app(OpenAICoachClient::class));
+        $job->handle($collector, app(GeminiCoachClient::class));
         $job->assertFailedWith(ProviderPermanentFailure::class);
-        $job->failed(new ProviderPermanentFailure('Saldo ou quota da OpenAI esgotado. Verifique o faturamento.'));
+        $job->failed(new ProviderPermanentFailure('O Gemini rejeitou a solicitação.'));
         $this->assertSame('failed', $analysis->fresh()->status);
-        $this->assertStringContainsString('faturamento', $analysis->fresh()->failure_reason);
+        $this->assertStringContainsString('Gemini', $analysis->fresh()->failure_reason);
     }
 
     public function test_transient_failure_returns_analysis_to_queued(): void
@@ -127,7 +150,7 @@ class AnalysisFlowTest extends TestCase
         $collector = \Mockery::mock(CollectPlayerSnapshot::class);
         $collector->shouldReceive('collect')->once()->andThrow(new \RuntimeException('secret details'));
         try {
-            (new GeneratePlayerAnalysisJob($analysis->id))->handle($collector, app(OpenAICoachClient::class));
+            (new GeneratePlayerAnalysisJob($analysis->id))->handle($collector, app(GeminiCoachClient::class));
             $this->fail('Expected transient error');
         } catch (\RuntimeException $e) {
             $this->assertSame('Falha temporária ao processar a análise.', $e->getMessage());
