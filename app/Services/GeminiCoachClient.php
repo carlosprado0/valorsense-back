@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\ProviderPermanentFailure;
+use App\Exceptions\ProviderRateLimited;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -27,7 +28,13 @@ class GeminiCoachClient
         if (! $response->successful()) {
             Log::warning('Falha na resposta do Gemini', ['http_status' => $response->status()]);
         }
-        if ($response->clientError() && $response->status() !== 429) throw new ProviderPermanentFailure('O Gemini rejeitou a solicitação.');
+        if ($response->status() === 429) {
+            $retryAfter = $response->header('Retry-After');
+            $delay = is_numeric($retryAfter) ? (int) $retryAfter : ($retryAfter ? max(1, (strtotime($retryAfter) ?: time()) - time()) : 60);
+            if ($delay > 120) throw new ProviderPermanentFailure('O coach atingiu o limite de uso. Suas estatísticas estão disponíveis; tente novamente mais tarde.');
+            throw new ProviderRateLimited(max(1, $delay), 'Gemini');
+        }
+        if ($response->clientError()) throw new ProviderPermanentFailure('O Gemini rejeitou a solicitação.');
         if (! $response->successful()) throw new RuntimeException('Não foi possível gerar o relatório de IA.');
         $content = $response->json('choices.0.message.content');
         $report = is_string($content) ? json_decode($content, true) : null;

@@ -55,6 +55,21 @@ class AnalysisController
         }
     }
 
+    public function retryCoach(Analysis $analysis): JsonResponse
+    {
+        $queued = DB::transaction(function () use ($analysis) {
+            $current = Analysis::whereKey($analysis->id)->lockForUpdate()->firstOrFail();
+            if ($current->status !== 'failed' || ! $current->player_snapshot_id) return null;
+            $current->update([
+                'status' => 'queued', 'progress_stage' => 'queued', 'coach_attempts' => 0,
+                'queued_at' => now(), 'failed_at' => null, 'failure_reason' => null,
+            ]);
+            GeneratePlayerAnalysisJob::dispatch($current->id)->afterCommit();
+            return $current;
+        });
+        return $queued ? response()->json($queued, 202) : response()->json(['message' => 'Não é possível tentar novamente esta análise agora.'], 409);
+    }
+
     public function show(Analysis $analysis): JsonResponse
     {
         $report = DB::table('ai_reports')->where('analysis_id', $analysis->id)->first();

@@ -46,14 +46,23 @@ class CollectPlayerSnapshot
         if (! isset($historyData['history']) || ! is_array($historyData['history'])) throw new RuntimeException('Histórico de MMR inválido.');
         $history = $historyData['history'];
         $analysis->update(['progress_stage' => 'matches']);
-        $summaries = [];
-        $matchIds = [];
-        $seen = [];
+        $state = $analysis->collection_state;
+        $validState = is_array($state) && ($state['season'] ?? null) === $season['id']
+            && ($state['puuid'] ?? null) === $puuid && ($state['region'] ?? null) === $region
+            && ($state['platform'] ?? null) === $analysis->platform
+            && isset($state['saved_at']) && CarbonImmutable::parse($state['saved_at'])->gt(now()->subHours(6));
+        $summaries = $validState ? ($state['summaries'] ?? []) : [];
+        $matchIds = $validState ? ($state['match_ids'] ?? []) : [];
+        $seen = array_fill_keys($validState ? ($state['seen'] ?? []) : [], true);
         $pageLimit = 50;
-        $stopReason = 'limite de segurança de 500 partidas';
+        $stopReason = $validState ? ($state['stop_reason'] ?? 'limite de segurança de 500 partidas') : 'limite de segurança de 500 partidas';
+        $nextPage = $validState ? (int) ($state['next_page'] ?? 0) : 0;
+        $firstPage = max(0, $nextPage - 1);
+        $done = $validState && ($state['done'] ?? false);
+        $analysis->update(['progress_matches' => count($matchIds)]);
         $seasonStart = CarbonImmutable::parse($season['start']);
         $seasonEnd = CarbonImmutable::parse($season['end']);
-        for ($page = 0; $page < $pageLimit; $page++) {
+        for ($page = $firstPage; ! $done && $page < $pageLimit; $page++) {
             $batch = $this->client->get('v4/by-puuid/matches', $args,
                 ['mode' => 'competitive', 'size' => 10, 'start' => $page * 10], $page === 0 ? 600 : 3600);
             $newIds = 0;
@@ -99,10 +108,16 @@ class CollectPlayerSnapshot
             }
             $batchCount = count($batch);
             unset($batch, $match);
-            $analysis->update(['progress_matches' => count($matchIds)]);
-            if ($batchCount < 10) { $stopReason = 'fim do histórico retornado pela API'; break; }
-            if ($allOlder) { $stopReason = 'início da temporada alcançado'; break; }
-            if ($newIds === 0) { $stopReason = 'página repetida pela API'; break; }
+            if ($batchCount < 10) { $stopReason = 'fim do histórico retornado pela API'; $done = true; }
+            elseif ($allOlder) { $stopReason = 'início da temporada alcançado'; $done = true; }
+            elseif ($newIds === 0 && ! ($validState && $page === $firstPage && $firstPage < $nextPage)) {
+                $stopReason = 'página repetida pela API'; $done = true;
+            }
+            $analysis->update(['progress_matches' => count($matchIds), 'collection_state' => [
+                'season' => $season['id'], 'puuid' => $puuid, 'region' => $region, 'platform' => $analysis->platform,
+                'next_page' => $page + 1, 'done' => $done, 'stop_reason' => $stopReason,
+                'summaries' => $summaries, 'match_ids' => $matchIds, 'seen' => array_keys($seen), 'saved_at' => now()->toIso8601String(),
+            ]]);
         }
         usort($summaries, fn ($a, $b) => strcmp((string) data_get($b, 'metadata.started_at'), (string) data_get($a, 'metadata.started_at')));
         $seasonHistory = array_values(array_filter($history, fn ($entry) => in_array(data_get($entry, 'season.id'), $season['actIds'], true)));
@@ -144,7 +159,7 @@ class CollectPlayerSnapshot
             foreach ($matchIds as $id) {
                 DB::table('player_snapshot_matches')->insertOrIgnore(['player_snapshot_id' => $snapshotId, 'match_id' => $id]);
             }
-            $analysis->update(['player_snapshot_id' => $snapshotId, 'input_hash' => hash('sha256', json_encode($input, JSON_THROW_ON_ERROR))]);
+            $analysis->update(['player_snapshot_id' => $snapshotId, 'input_hash' => hash('sha256', json_encode($input, JSON_THROW_ON_ERROR)), 'collection_state' => null]);
         });
         return $input;
     }

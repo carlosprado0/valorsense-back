@@ -90,6 +90,55 @@ class AnalysisFlowTest extends TestCase
         $this->postJson('/api/analyses', ['riot_id' => 'Player#BR1', 'platform' => 'pc', 'consent' => true])->assertAccepted();
     }
 
+    public function test_checkpoint_is_not_exposed_by_analysis_or_history_api(): void
+    {
+        $player = Player::create(['riot_id_original' => 'p#t', 'riot_id_normalized' => 'p#t', 'game_name' => 'p', 'tag_line' => 't']);
+        $analysis = Analysis::create(['player_id' => $player->id, 'requested_riot_id' => 'p#t', 'platform' => 'pc', 'status' => 'processing', 'collection_state' => ['next_page' => 2]]);
+        $this->getJson('/api/analyses/'.$analysis->id)->assertOk()->assertJsonMissingPath('analysis.collection_state');
+        $this->getJson('/api/players/'.$player->id.'/analyses')->assertOk()->assertJsonMissingPath('data.0.collection_state');
+    }
+
+    public function test_retry_coach_reuses_existing_snapshot(): void
+    {
+        Queue::fake();
+        $player = Player::create(['riot_id_original' => 'p#t', 'riot_id_normalized' => 'p#t', 'game_name' => 'p', 'tag_line' => 't']);
+        $snapshotId = (string) \Illuminate\Support\Str::uuid();
+        DB::table('player_snapshots')->insert(['id' => $snapshotId, 'player_id' => $player->id, 'region' => 'br', 'platform' => 'pc', 'match_count' => 1, 'normalized_payload' => '{}', 'collected_at' => now()]);
+        $analysis = Analysis::create(['player_id' => $player->id, 'player_snapshot_id' => $snapshotId, 'requested_riot_id' => 'p#t', 'platform' => 'pc', 'status' => 'failed', 'coach_attempts' => 3]);
+        $this->postJson('/api/analyses/'.$analysis->id.'/retry-coach')->assertAccepted()->assertJsonPath('player_snapshot_id', $snapshotId);
+        $this->assertSame(0, $analysis->fresh()->coach_attempts);
+        $this->postJson('/api/analyses/'.$analysis->id.'/retry-coach')->assertStatus(409);
+        Queue::assertPushed(GeneratePlayerAnalysisJob::class, 1);
+    }
+
+    public function test_coach_job_uses_saved_snapshot_without_new_collection(): void
+    {
+        $player = Player::create(['riot_id_original' => 'p#t', 'riot_id_normalized' => 'p#t', 'game_name' => 'p', 'tag_line' => 't']);
+        $snapshotId = (string) \Illuminate\Support\Str::uuid();
+        DB::table('player_snapshots')->insert(['id' => $snapshotId, 'player_id' => $player->id, 'region' => 'br', 'platform' => 'pc', 'match_count' => 1, 'normalized_payload' => '{}', 'collected_at' => now()]);
+        $analysis = Analysis::create(['player_id' => $player->id, 'player_snapshot_id' => $snapshotId, 'requested_riot_id' => 'p#t', 'platform' => 'pc', 'status' => 'queued']);
+        $collector = \Mockery::mock(CollectPlayerSnapshot::class);
+        $collector->shouldNotReceive('collect');
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['choices' => [['message' => ['content' => json_encode(['summary' => 'Resumo', 'strengths' => [], 'weaknesses' => [], 'recommendations' => [], 'trainingPlan' => []])]]]])]);
+        (new GeneratePlayerAnalysisJob($analysis->id))->handle($collector, app(GeminiCoachClient::class));
+        $this->assertSame('completed', $analysis->fresh()->status);
+        $this->assertSame($snapshotId, $analysis->fresh()->player_snapshot_id);
+        Http::assertSentCount(1);
+    }
+
+    public function test_coach_stops_after_three_transient_failures(): void
+    {
+        $player = Player::create(['riot_id_original' => 'p#t', 'riot_id_normalized' => 'p#t', 'game_name' => 'p', 'tag_line' => 't']);
+        $analysis = Analysis::create(['player_id' => $player->id, 'requested_riot_id' => 'p#t', 'platform' => 'pc', 'status' => 'queued', 'coach_attempts' => 2]);
+        $collector = \Mockery::mock(CollectPlayerSnapshot::class);
+        $collector->shouldReceive('collect')->once()->andReturn([]);
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([], 503)]);
+        $job = (new GeneratePlayerAnalysisJob($analysis->id))->withFakeQueueInteractions();
+        $job->handle($collector, app(GeminiCoachClient::class));
+        $job->assertFailedWith(ProviderPermanentFailure::class);
+        $this->assertSame(3, $analysis->fresh()->coach_attempts);
+    }
+
     public function test_postgres_cache_survives_redis_eviction(): void
     {
         Http::fake(['*' => Http::response(['data' => ['puuid' => 'example']])]);
@@ -118,6 +167,25 @@ class AnalysisFlowTest extends TestCase
         } finally {
             $lock->release();
         }
+    }
+
+    public function test_gemini_rate_limit_respects_retry_after(): void
+    {
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([], 429, ['Retry-After' => '45'])]);
+        try {
+            app(GeminiCoachClient::class)->generate([]);
+            $this->fail('Expected rate limit');
+        } catch (ProviderRateLimited $e) {
+            $this->assertSame(45, $e->delay);
+        }
+    }
+
+    public function test_long_gemini_rate_limit_preserves_statistics_without_waiting_hours(): void
+    {
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([], 429, ['Retry-After' => '3600'])]);
+        $this->expectException(ProviderPermanentFailure::class);
+        $this->expectExceptionMessage('Suas estatísticas estão disponíveis');
+        app(GeminiCoachClient::class)->generate([]);
     }
 
     public function test_invalid_gemini_key_is_not_retried(): void

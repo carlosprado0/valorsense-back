@@ -10,4 +10,11 @@ class Analysis extends Model
     use HasUuids;
 
     protected $guarded = [];
+
+    protected $hidden = ['collection_state'];
+
+    protected function casts(): array
+    {
+        return ['collection_state' => 'array'];
+    }
 }

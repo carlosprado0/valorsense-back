@@ -21,20 +21,30 @@ class GeneratePlayerAnalysisJob implements ShouldQueue
 
     public int $tries = 20;
     public int $timeout = 300;
-    public array $backoff = [30, 120, 300];
+    public array $backoff = [15, 45, 120];
 
     public function __construct(public string $analysisId) { $this->onQueue('analysis'); }
 
     public function handle(CollectPlayerSnapshot $collector, GeminiCoachClient $coach): void
     {
         $analysis = Analysis::findOrFail($this->analysisId);
-        if ($analysis->status === 'completed') return;
+        if (in_array($analysis->status, ['completed', 'failed'], true)) return;
         $analysis->update(['status' => 'processing', 'started_at' => now(), 'progress_stage' => 'account']);
         try {
             $snapshot = $analysis->player_snapshot_id ? DB::table('player_snapshots')->find($analysis->player_snapshot_id) : null;
             $input = $snapshot ? json_decode($snapshot->normalized_payload, true, flags: JSON_THROW_ON_ERROR) : $collector->collect($analysis);
             $analysis->update(['progress_stage' => 'coach']);
-            $result = $coach->generate($input);
+            $analysis->increment('coach_attempts');
+            try {
+                $result = $coach->generate($input);
+            } catch (ProviderPermanentFailure $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                if ($analysis->coach_attempts >= 3) {
+                    throw new ProviderPermanentFailure('As estatísticas estão prontas, mas o coach está temporariamente indisponível. Tente novamente mais tarde.');
+                }
+                throw $e;
+            }
             DB::transaction(function () use ($analysis, $input, $result) {
                 DB::table('ai_reports')->updateOrInsert(['analysis_id' => $analysis->id], [
                     'id' => (string) Str::uuid(), 'provider' => 'gemini', 'model' => config('services.gemini.model'),

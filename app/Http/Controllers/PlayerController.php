@@ -28,6 +28,6 @@ class PlayerController
 
     public function analyses(Player $player): JsonResponse
     {
-        return response()->json(DB::table('analyses')->where('player_id', $player->id)->orderByDesc('created_at')->paginate(20));
+        return response()->json(DB::table('analyses')->select('id', 'player_id', 'player_snapshot_id', 'requested_riot_id', 'platform', 'status', 'progress_stage', 'progress_matches', 'created_at', 'completed_at')->where('player_id', $player->id)->orderByDesc('created_at')->paginate(20));
     }
 }

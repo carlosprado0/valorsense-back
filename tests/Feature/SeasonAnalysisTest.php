@@ -39,6 +39,45 @@ class SeasonAnalysisTest extends TestCase
         $this->assertNull($result['headshotRate']);
     }
 
+    public function test_collection_resumes_from_last_complete_page_after_failure(): void
+    {
+        $puuid = 'a8dc7ec8-72d8-4987-8371-2034c7737000';
+        $player = Player::create(['riot_id_original' => 'p#t', 'riot_id_normalized' => 'p#t', 'game_name' => 'p', 'tag_line' => 't']);
+        $analysis = Analysis::create(['player_id' => $player->id, 'requested_riot_id' => 'p#t', 'platform' => 'pc', 'status' => 'processing']);
+        $start = now()->subMonth()->toIso8601String(); $end = now()->addMonth()->toIso8601String();
+        $season = ['uuid' => 'season', 'displayName' => 'V26', 'startTime' => $start, 'endTime' => $end];
+        $act = ['uuid' => 'act', 'parentUuid' => 'season', 'type' => 'EAresSeasonType::Act', 'startTime' => $start, 'endTime' => $end];
+        $matches = [];
+        for ($i = 0; $i < 20; $i++) {
+            $matches[] = ['metadata' => ['match_id' => sprintf('00000000-0000-4000-8000-%012d', $i), 'started_at' => now()->subDays($i)->toIso8601String()], 'players' => [], 'teams' => []];
+        }
+        $thirdPageAttempts = 0;
+        Http::fake([
+            'valorant-api.com/v1/seasons' => Http::response(['data' => [$season, $act]]),
+            '*/v1/account/*' => Http::response(['data' => ['puuid' => $puuid, 'region' => 'br']]),
+            '*/v3/by-puuid/mmr/*' => Http::response(['data' => ['current' => ['rr' => 50]]]),
+            '*/v2/by-puuid/mmr-history/*' => Http::response(['data' => ['history' => []]]),
+            '*/v4/by-puuid/matches/*' => function ($request) use ($matches, &$thirdPageAttempts) {
+                if ((int) $request['start'] < 20) return Http::response(['data' => array_slice($matches, (int) $request['start'], 10)]);
+                return ++$thirdPageAttempts === 1 ? Http::response([], 503) : Http::response(['data' => []]);
+            },
+        ]);
+        try {
+            app(CollectPlayerSnapshot::class)->collect($analysis);
+            $this->fail('Expected a temporary provider failure');
+        } catch (\RuntimeException) {
+            $this->assertSame(2, $analysis->fresh()->collection_state['next_page']);
+            $this->assertSame(20, $analysis->fresh()->progress_matches);
+        }
+        Cache::flush();
+        DB::table('henrikdev_cache')->delete();
+        $resumed = app(CollectPlayerSnapshot::class)->collect($analysis->fresh());
+        $this->assertSame(20, $resumed['sample']['matchCount']);
+        $this->assertNull($analysis->fresh()->collection_state);
+        Http::assertSentCount(13);
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/matches/') && (int) $request['start'] === 20);
+    }
+
     public function test_season_is_paginated_filtered_and_aggregated(): void
     {
         $puuid = 'a8dc7ec8-72d8-4987-8371-2034c7737000';

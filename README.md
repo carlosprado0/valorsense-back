@@ -22,7 +22,8 @@ A API ficará disponível em `http://localhost:8080` e o healthcheck em `/up`. N
 ## API
 
 - `POST /api/analyses`: corpo JSON com `riot_id` (ex.: `Player#BR1`), `platform` (`pc` ou `console`) e `consent: true`. Retorna 202 com o ID ou 200 ao reutilizar análise em andamento.
-- `GET /api/analyses/{id}`: consulta o estado e, quando disponível, o relatório.
+- `GET /api/analyses/{id}`: consulta o estado, o snapshot quando a coleta termina e o relatório quando a IA conclui.
+- `POST /api/analyses/{id}/retry-coach`: tenta gerar apenas o texto do coach de uma análise que falhou após salvar o snapshot, sem coletar as partidas novamente.
 - `GET /api/players/lookup?riotId=Player%23BR1`, `GET /api/players/{id}` e `GET /api/players/{id}/analyses`: consultam dados persistidos.
 
 Configure `HENRIK_API_KEY`, `GEMINI_API_KEY` e `GEMINI_MODEL` em `.env`. O worker usa a fila `analysis`; o scheduler remove diariamente respostas expiradas e registros de requisições com mais de 90 dias (`HENRIK_LOG_RETENTION_DAYS`). A coleta pagina as partidas competitivas disponíveis da temporada atual por plataforma, com limite de segurança de 500 partidas. A temporada é identificada pelas datas em valorant-api.com; a HenrikDev pode retornar histórico incompleto. O relatório registra a amostra, calcula métricas da temporada e das últimas 10 partidas, e informa dados ausentes. `HENRIK_REQUESTS_PER_MINUTE` limita chamadas locais; o custo da HenrikDev também inclui requisições à Riot. Consulte a quota da chave, inclusive janelas e headers do provedor, antes do uso.
@@ -36,3 +37,5 @@ O limite anunciado pela HenrikDev pode incluir chamadas adicionais à Riot, cujo
 A integração de IA usa a API Gemini. Configure `GEMINI_MODEL` com um modelo habilitado para sua chave e verifique se seu projeto usa a faixa gratuita antes de efetuar chamadas.
 
 O acompanhamento de `GET /api/analyses/{id}` inclui `progress_stage` e `progress_matches`. A barra representa etapas concluídas, não uma previsão de tempo. O endpoint retorna também o `snapshot` associado ao relatório, preservando a referência histórica.
+
+A coleta registra um checkpoint por página para retomar após falhas sem recomeçar do zero. Ela repete a última página como margem contra mudanças no histórico, mas não garante cobertura completa se a lista mudar. Após a coleta, as estatísticas ficam disponíveis mesmo que o Gemini esteja indisponível; o coach faz até três tentativas automáticas e pode ser solicitado novamente.
